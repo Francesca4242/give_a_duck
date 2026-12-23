@@ -4,6 +4,12 @@
 
   const GAMES = [
     { id: "hat", name: "Duck in a Hat", min: 4, tag: "Teams", blurb: "Stuff the hat with words. Describe, one word, quack-charades, then 👀 Eyebrows Only. Same words, rising chaos.", look: { body: "#FFD23F", hat: "top", mood: "happy" } },
+    { id: "murder", name: "Murder Most Fowl", min: 4, online: true, isNew: true, tag: "Whodunnit", blurb: "Someone in this room is a murderer. Everyone gets a character and a motive; the killer knows the weapon. Weigh the evidence, argue, then accuse.", look: { body: "#5B4B8A", hat: "top", mood: "sly", brows: true } },
+    { id: "franken", name: "Frankenduck", min: 3, online: true, isNew: true, tag: "Drawing", blurb: "Three ducks draw one monster — head, body, legs — each only seeing the stubs above. Someone who's never seen it names it. Then the grand unveiling.", look: { body: "#9BE564", hat: "horns", mood: "shock", brows: true } },
+    { id: "hotseat", name: "Hot Seat", min: 3, online: true, isNew: true, tag: "Truth or dare", blurb: "The flock secretly writes you truths and dares. Pick one from the anonymous pile, do it or chicken out, then guess who wrote it.", look: { body: "#FF6B6B", hat: "horns", mood: "sly", quack: true } },
+    { id: "quirks", name: "Secret Quirks", min: 3, online: true, isNew: true, tag: "Improv", blurb: "Act out a scene with a secret quirk (you're slowly melting, everyone is your ex…). The audience has to work out who's what.", look: { body: "#C9A7FF", hat: "top", mood: "wink" } },
+    { id: "quacktionary", name: "Quacktionary", min: 3, online: true, isNew: true, tag: "Bluffing", blurb: "Real words, ridiculous meanings. Invent a convincing fake definition, then spot the real one. Snollygoster, anyone?", look: { body: "#FFD23F", hat: "cap", mood: "sly", brows: true } },
+    { id: "eggbomb", name: "Egg Bomb", min: 3, online: true, isNew: true, tag: "Unhinged", blurb: "Hot potato with an egg. Shout an answer, pass it on, never straight back. The fuse is secret. Splat = forfeit.", look: { body: "#FFB347", hat: "party", mood: "shock", quack: true } },
     { id: "quackback", name: "Quack Back", min: 3, online: true, tag: "Writing", blurb: "Cheeky fill-in-the-blanks. Your answer goes head-to-head with another duck's and the flock votes for the funniest.", look: { body: "#FFB347", hat: "cap", mood: "wink", quack: true } },
     { id: "doodle", name: "Doodle Duck", min: 3, online: true, tag: "Live drawing", blurb: "One duck draws live on their phone while everyone else races to type the answer. Speed = points.", look: { body: "#9BE564", hat: "beanie", mood: "happy" } },
     { id: "scrawl", name: "Scrawl-ack", min: 3, tag: "Drawing", blurb: "Draw it, guess it, ruin it. Telephone with felt tips — the reveal is always worse than you think.", look: { body: "#7FDBFF", hat: "beanie", mood: "wink" } },
@@ -47,7 +53,7 @@
       <div class="games">${GAMES.map((g) => `
         <button class="game-card" data-game="${g.id}">
           <span class="gc-duck">${App.duck(g.look)}</span>
-          <span class="gc-body"><span class="gc-tag">${g.tag} · ${g.min}+ ducks${g.online ? ` · <b class="new-tag">🌐 Online · NEW</b>` : ""}</span><strong>${g.name}</strong><span class="gc-blurb">${g.blurb}</span></span>
+          <span class="gc-body"><span class="gc-tag">${g.tag} · ${g.min}+ ducks${g.online ? ` · 🌐 Online` : ""}${g.isNew ? ` <b class="new-tag">NEW</b>` : ""}</span><strong>${g.name}</strong><span class="gc-blurb">${g.blurb}</span></span>
         </button>`).join("")}
       </div>
       <p class="footer-note">Best with 4–20 ducks, a sofa and questionable morals. <button class="link" id="how">How does this work?</button></p>

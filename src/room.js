@@ -2,6 +2,7 @@
    connected, runs the game logic, and sends every player their own view. */
 import "../public/js/content.js";
 import "../public/js/content-more.js";
+import "../public/js/content-five.js";
 import { GAMES } from "./games/index.js";
 
 const C = globalThis.GAD_CONTENT;

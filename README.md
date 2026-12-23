@@ -11,6 +11,12 @@ Installable on iPhone and Android (it's a PWA), works offline once loaded, no ac
 | **Duck in a Hat** | 4+ | The hat game. Everyone writes words (or use the 380-word Duck Deck), then teams play the same words through *Describe It*, *One Word Wonder*, *Quack Charades* and *Eyebrows Only* 👀. |
 | **Quack Back** 🌐 | 3+ | Cheeky fill-in-the-blanks. Two ducks answer each prompt, the rest vote for the funnier one. Two rounds, then the Last Quack. |
 | **Doodle Duck** 🌐 | 3+ | One duck draws live on their phone; everyone else races to type the answer. |
+| **Murder Most Fowl** 🌐 | 4+ | Whodunnit. Characters, motives and one secret killer who knows the weapon. Innocents hold clues ruling weapons out; three rounds of evidence (an alibi, a possibly-framed anonymous note, forensics), then everyone accuses. |
+| **Frankenduck** 🌐 | 3+ | Exquisite-corpse monsters: three ducks draw the head, body and legs, each seeing only the stubs of the part above. A fourth names it, the host unveils it, the flock votes. |
+| **Hot Seat** 🌐 | 3+ | Truth or dare written by the flock. The victim picks from the anonymous pile, does it (or chickens out 🐔) and guesses who wrote it. |
+| **Secret Quirks** 🌐 | 3+ | Improv. Actors play a scene with secret quirks ("you're slowly melting"); the audience guesses who had which. |
+| **Quacktionary** 🌐 | 3+ | Real ridiculous words. Write a convincing fake definition, then spot the real one. |
+| **Egg Bomb** 🌐 | 3+ | Hot potato with a secret fuse. Shout an answer for the category, throw the egg at someone (never straight back). Splat = forfeit. |
 | **Scrawl-ack** | 3+ | Drawing telephone. Write → draw → guess → draw… then a step-by-step Big Reveal. |
 | **Duck Duck Goose** | 4+ | Everyone sees the secret word except the Goose, who only gets the category. One-word clues, then vote out the Goose. If they're caught, the Goose can still steal the win by guessing the word. |
 | **Pecking Order** | 3+ | One Top Duck secretly ranks five things from love to loathe. The flock guesses the order. |

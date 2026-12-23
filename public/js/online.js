@@ -151,6 +151,7 @@
     }
     O.curKey = v.key;
     onDeadline = null;
+    if (O.cleanup) { O.cleanup(); O.cleanup = null; }
     O.onInk = null;
     App.render(v.html, (root) => { v.setup && v.setup(root); v.live && v.live(root); });
     if (v.sound) v.sound(); else App.sound.pop();
@@ -192,8 +193,17 @@
     ],
     pecking: (o) => [["laps", "Turns each", [1, 2, 3], o.laps ?? 1]],
     quackers: (o) => [["mode", "Cards (20 per game)", [["all", "Mix of everything"], ["likely", "Most likely"], ["whowould", "Pick a duck"], ["never", "Never have I"], ["rather", "Would you rather"], ["hottake", "Hot takes"], ["fowl", "Fowl Play"]], o.mode ?? "all"]],
+    franken: (o) => [["seconds", "Drawing time per part", [[60, "60s"], [90, "90s"], [120, "2 min"]], o.seconds ?? 90]],
+    hotseat: (o) => [["laps", "Turns in the hot seat", [[1, "Once each"], [2, "Twice each"]], o.laps ?? 1]],
+    quirks: (o) => [
+      ["actors", "Actors per scene", [[0, "Auto"], [2, "2"], [3, "3"]], o.actors ?? 0],
+      ["seconds", "Scene length", [[60, "60s"], [90, "90s"], [120, "2 min"]], o.seconds ?? 90],
+    ],
+    quacktionary: (o) => [["rounds", "Words", [3, 5, 7], o.rounds ?? 5]],
+    eggbomb: (o) => [["rounds", "Eggs", [5, 8, 12], o.rounds ?? 8]],
+    murder: (o) => [["seconds", "Interrogation timer", [[90, "90s"], [120, "2 min"], [180, "3 min"], [0, "No timer"]], o.seconds ?? 120]],
   };
-  const MIN = { hat: 4, scrawl: 3, goose: 3, pecking: 3, quackers: 2, quackback: 3, doodle: 3 };
+  const MIN = { hat: 4, scrawl: 3, goose: 3, pecking: 3, quackers: 2, quackback: 3, doodle: 3, franken: 3, hotseat: 3, quirks: 3, quacktionary: 3, eggbomb: 3, murder: 4 };
 
   function lobby(s) {
     const host = isHost();
@@ -565,6 +575,458 @@
       html: `${topbar("Doodle Duck", "Game over")}<section class="screen center">
         <div class="hero-duck bob">${duckOf(best, { hat: "crown", mood: "happy" })}</div>
         <h1>${nm(best)} is the Duckasso!</h1>${scoreRowsD()}${endButtons()}</section>`,
+    };
+  };
+
+  /* ================= the five newest games ================= */
+  const pts = (scores) => App.scoreboard(O.s.game.roster.map((p) => ({ name: P(p).name + (p === O.s.me ? " (you)" : ""), score: scores[p] || 0, duck: duckOf(p) })));
+  const SWATCHES = ["#3b2618", "#E63946", "#FF8A1E", "#FFD23F", "#2BB673", "#3A86FF", "#C77DFF", "#FF8FAB", "#ffffff"];
+  const drawTools = () => `<div class="tools"><div class="swatches">${SWATCHES.map((c, i) => `<button class="sw ${i === 0 ? "on" : ""}" data-c="${c}" style="background:${c}" aria-label="colour ${c}"></button>`).join("")}</div>
+    <div class="sizes">${[4, 10, 22].map((z, i) => `<button class="sz ${i === 1 ? "on" : ""}" data-s="${z}" aria-label="brush ${z}"><i style="width:${z}px;height:${z}px"></i></button>`).join("")}<button class="icon-btn" id="undo" aria-label="Undo">↶</button><button class="icon-btn" id="clear" aria-label="Clear">🗑</button></div></div>`;
+  const wireTools = (el, pad) => {
+    $$(".sw", el).forEach((b) => (b.onclick = () => { $$(".sw", el).forEach((x) => x.classList.toggle("on", x === b)); pad.color = b.dataset.c; }));
+    $$(".sz", el).forEach((b) => (b.onclick = () => { $$(".sz", el).forEach((x) => x.classList.toggle("on", x === b)); pad.size = +b.dataset.s; }));
+    $("#undo", el).onclick = () => pad.undo();
+    $("#clear", el).onclick = () => pad.clear();
+  };
+  const finalScreen = (title, sub, scores, extra = "") => {
+    const top = Math.max(0, ...Object.values(scores));
+    const champs = O.s.game.roster.filter((p) => (scores[p] || 0) === top && top > 0);
+    return {
+      key: `${O.s.game.id}:${O.s.game.gid}:final`,
+      sound: () => { App.sound.win(); App.confetti(); },
+      html: `${topbar(title, sub)}<section class="screen center">
+        <div class="trophy-ducks">${(champs.length ? champs : O.s.game.roster.slice(0, 1)).map((p) => `<span>${duckOf(p, { hat: "crown", mood: "happy" })}</span>`).join("")}</div>
+        <h1>${champs.length ? `${champs.map(nm).join(" & ")} ${champs.length > 1 ? "win" : "wins"}!` : "Everyone's a winner. Or loser."}</h1>
+        ${extra}${pts(scores)}${endButtons()}</section>`,
+    };
+  };
+
+  /* ----- Frankenduck ----- */
+  const monster = (mo, cls = "") => `<div class="monster ${cls}">${mo.parts.map((src, i) => src ? `<img src="${src}" alt="${["head", "body", "legs"][i]}">` : `<div class="mo-blank">${["🫥 no head", "🫥 no body", "🫥 no legs"][i]}</div>`).join("")}</div>`;
+  R.franken = (s, g) => {
+    const T = "Frankenduck";
+    const live = `<div data-live="wait"><p class="muted center">${g.done.length} of ${g.roster.filter((p) => P(p).on).length} ducks done</p>${waitingFor(g.roster.filter((p) => P(p).on), g.done)}</div>`;
+    if ((g.phase === "draw" || g.phase === "name") && g.submitted) return {
+      key: `fk:${g.gid}:${g.phase}:${g.step}:done`,
+      html: `${topbar(T, g.phase === "draw" ? `Part ${g.step + 1} of 3` : "Naming")}<section class="screen center">${g.phase === "draw" ? timer(g.deadline, g.seconds) : ""}
+        <div class="hero-duck bob">${duckOf(s.me, { mood: "sly", brows: true })}</div><h1>It's alive-ish.</h1><p class="lead">Waiting for the other mad scientists:</p>${live}
+        ${hostBar(`<button class="btn btn-small" data-act="force">Move on now</button>`)}</section>`,
+    };
+    if (g.phase === "draw") return {
+      key: `fk:${g.gid}:draw:${g.step}`,
+      sound: () => App.sound.quack(0.8),
+      html: `${topbar(T, `Part ${g.step + 1} of 3`)}<section class="screen draw-screen">${timer(g.deadline, g.seconds)}
+        <p class="draw-prompt">Draw the <b>${g.part}</b> of something <b>${esc(g.twist)}</b></p>
+        ${g.above ? `<div class="fk-above"><img src="${g.above}" alt="the bottom of the part above"></div><p class="hint center">⬆️ Someone drew above this. Join your lines onto their stubs at the top edge.</p>`
+          : `<p class="hint center">Leave some neck poking out the bottom edge. The next duck only sees the bottom sliver!</p>`}
+        <div class="canvas-wrap"><canvas id="cv"></canvas></div>${drawTools()}
+        <button class="btn btn-primary btn-xl" id="done">Done</button>${hostBar()}</section>`,
+      setup(el) {
+        const pad = App.Pad($("#cv", el));
+        wireTools(el, pad);
+        let sent = false;
+        const send = () => { if (sent) return; sent = true; O.act("submit", { content: pad.image() }); App.sound.quack(); };
+        $("#done", el).onclick = send;
+        onDeadline = () => { App.sound.honk(); send(); };
+      },
+    };
+    if (g.phase === "name") return {
+      key: `fk:${g.gid}:name`,
+      sound: () => App.sound.honk(),
+      html: `${topbar(T, "Naming ceremony")}<section class="screen">
+        <p class="lead center">You've never seen this creature before. It needs a name.</p>
+        ${monster(g.monster)}
+        <form id="f" class="word-row"><input id="t" maxlength="50" autocomplete="off" placeholder="e.g. Kevin, Destroyer of Brunch"></form>
+        <button class="btn btn-primary btn-xl" id="send">Christen it</button>${hostBar(`<button class="btn btn-small" data-act="force">Skip naming</button>`)}</section>`,
+      setup(el) {
+        const t = $("#t", el);
+        const send = (e) => { if (e) e.preventDefault(); const v = t.value.trim(); if (!v) { t.focus(); return; } O.act("name", { text: v }); };
+        $("#f", el).onsubmit = send; $("#send", el).onclick = send;
+      },
+    };
+    if (g.phase === "reveal") {
+      const r = g.r, mo = r.monster, credits = mo.by.map((p, i) => p ? `${["Head", "Body", "Legs"][i]}: <b>${nm(p)}</b> <i>(${esc(mo.twists[i])})</i>` : "").filter(Boolean).join("<br>");
+      return {
+        key: `fk:${g.gid}:r:${r.c}:${r.i}`,
+        sound: () => (r.i >= 3 ? (App.sound.win(), App.confetti()) : App.sound.quack(0.8 + r.i * 0.15)),
+        html: `${topbar(T, `Monster ${r.c + 1} of ${g.count}`)}<section class="screen center">
+          ${r.i >= 3 ? `<h1 class="mo-name">“${esc(mo.name)}”</h1>` : `<p class="eyebrow">Behold…</p>`}
+          ${monster(mo, "reveal")}
+          <p class="muted">${credits}${r.i >= 3 && mo.namer ? `<br>Named by <b>${nm(mo.namer)}</b>` : ""}</p>
+          ${isHost() ? `<div class="play-btns"><button class="btn" data-act="rprev">← Back</button><button class="btn btn-primary" data-act="rnext">${r.i < 2 ? "Keep going ⬇️" : r.i < 3 ? "Name it!" : r.c < g.count - 1 ? "Next monster" : "Vote! 🗳️"}</button></div>`
+            : `<p class="muted">${nm(s.host)} is pulling back the sheet…</p>`}
+          ${hostBar()}</section>`,
+        setup(el) { const m = $(".monster", el); m && m.lastElementChild && m.lastElementChild.scrollIntoView({ behavior: "smooth", block: "end" }); },
+      };
+    }
+    if (g.phase === "vote") {
+      const voted = g.myVote !== null;
+      return {
+        key: `fk:${g.gid}:vote:${g.myVote}`,
+        html: `${topbar(T, "Best in show")}<section class="screen">${timer(g.deadline, 40)}
+          <h1 class="center">Which abomination wins?</h1><p class="center muted">${voted ? "Vote in. You can change it until everyone's voted." : "Tap your favourite. Voting for your own is allowed. Shameless, but allowed."}</p>
+          <div class="gallery">${g.gallery.map((mo, c) => `<button class="gal ${g.myVote === c ? "on" : ""}" data-act="vote" data-arg='${arg({ c })}'>${monster(mo, "mini")}<span>${esc(mo.name)}</span></button>`).join("")}</div>
+          <div data-live="wait">${waitingFor(g.roster.filter((p) => P(p).on), g.voted)}</div>
+          ${hostBar(`<button class="btn btn-small" data-act="force">Count votes</button>`)}</section>`,
+      };
+    }
+    return {
+      key: `fk:${g.gid}:final`,
+      sound: () => { App.sound.win(); App.confetti(); },
+      html: `${topbar(T, "Best in show 🏆")}<section class="screen center">
+        ${g.winners.length ? g.winners.map((w) => `<h1 class="mo-name">“${esc(w.monster.name)}”</h1>${monster(w.monster, "reveal")}<p class="lead">${w.votes} ${w.votes === 1 ? "vote" : "votes"} · by ${w.monster.by.filter(Boolean).map(nm).join(", ")}${w.monster.namer ? `, named by ${nm(w.monster.namer)}` : ""}</p>`).join("")
+          : `<h1>No votes?!</h1><p class="lead">They're all beautiful in their own horrifying way.</p>`}
+        <p class="muted">Everyone who made the winner gets a point on the leaderboard.</p>
+        ${App.scoreboard(scoreRows((p) => g.roster.includes(p.pid)))}${endButtons()}</section>`,
+    };
+  };
+
+  /* ----- Hot Seat ----- */
+  const KIND = { truth: "🤫 Truth", dare: "🔥 Dare" };
+  const who = (p) => (p === "gods" ? "the Duck Gods ⚡" : nm(p));
+  R.hotseat = (s, g) => {
+    const me = s.me, v = g.victim, hot = me === v, T = "Hot Seat", sub = `${P(v).name} · ${g.turn} of ${g.of}`;
+    if (g.phase === "final") return finalScreen(T, "Cooled down", g.scores,
+      `<p class="lead">${Object.entries(g.chickens).filter(([, n]) => n).map(([p, n]) => `${nm(p)} 🐔×${n}`).join(", ") || "Nobody chickened out. Terrifying flock."}</p>`);
+    const seat = `<div class="hot-seat"><div class="hero-duck small ${g.phase === "do" ? "shake" : "bob"}">${duckOf(v, { mood: g.phase === "do" ? "shock" : "sly", brows: true })}</div><p class="eyebrow">🔥 In the hot seat</p><h2>${hot ? "YOU" : nm(v)}</h2></div>`;
+    if (g.phase === "ask") {
+      if (hot) return {
+        key: `hs:${g.gid}:${g.turn}:ask:hot`,
+        sound: () => App.sound.honk(),
+        html: `${topbar(T, sub)}<section class="screen center">${timer(g.deadline, 60)}${seat}
+          <p class="lead">The flock is writing you truths and dares. Sweat a little.</p>
+          <div data-live="wait">${waitingFor(g.writers.filter((p) => P(p).on), g.done)}</div>${hostBar(`<button class="btn btn-small" data-act="force">Enough, let's go</button>`)}</section>`,
+      };
+      if (g.mine) return {
+        key: `hs:${g.gid}:${g.turn}:ask:sent`,
+        html: `${topbar(T, sub)}<section class="screen center">${timer(g.deadline, 60)}${seat}
+          <p class="lead">Your ${g.mine.kind} is in the pile. Poker face.</p>
+          <div data-live="wait">${waitingFor(g.writers.filter((p) => P(p).on), g.done)}</div>${hostBar(`<button class="btn btn-small" data-act="force">Enough, let's go</button>`)}</section>`,
+      };
+      return {
+        key: `hs:${g.gid}:${g.turn}:ask`,
+        sound: () => App.sound.quack(),
+        html: `${topbar(T, sub)}<section class="screen">${timer(g.deadline, 60)}${seat}
+          <p class="lead center">Write ${nm(v)} a truth or a dare. They'll guess who wrote it, so be sneaky.</p>
+          <div class="field center">${App.chooser("kind", [["truth", KIND.truth], ["dare", KIND.dare]], "truth")}</div>
+          <textarea id="t" class="big-input" maxlength="160" rows="3" placeholder="What's the worst thing you've ever…"></textarea>
+          <div class="play-btns"><button class="btn" id="dice">🎲 Inspire me</button><button class="btn btn-primary" id="send">Into the pile</button></div>
+          ${hostBar()}</section>`,
+        setup(el) {
+          let kind = "truth";
+          const t = $("#t", el);
+          App.wireChoosers(el, (k, val) => { kind = val; t.placeholder = kind === "dare" ? "I dare you to…" : "What's the worst thing you've ever…"; });
+          $("#dice", el).onclick = () => { t.value = App.fresh("hotseat:" + kind, content.pool(content.hotseat[kind], O.s.cheeky), 1)[0].replace(/\{p\}/g, P(v).name); App.sound.pop(); };
+          $("#send", el).onclick = () => { const val = t.value.trim(); if (!val) { t.focus(); return; } O.act("write", { kind, text: val }); };
+        },
+      };
+    }
+    if (g.phase === "pick") return {
+      key: `hs:${g.gid}:${g.turn}:pick`,
+      sound: () => App.sound.quack(1.2),
+      html: `${topbar(T, sub)}<section class="screen">${seat}
+        <p class="lead center">${hot ? "<b>Pick your poison.</b> One card from the anonymous pile:" : `${nm(v)} is choosing their fate…`}</p>
+        <div class="hs-pile">${g.pile.map((c) => `<button class="hs-card k-${c.kind}" ${hot ? `data-act="pick" data-arg='${arg({ i: c.i })}'` : "disabled"}><span class="hs-kind">${KIND[c.kind]}${c.mine ? " · yours" : ""}</span><span>${esc(c.text)}</span></button>`).join("")}</div>
+        ${hot ? `<button class="btn btn-ghost" data-act="pick" data-arg='${arg({ i: "random" })}'>🎲 Too scared, pick for me</button>` : ""}
+        ${hostBar(`<button class="btn btn-small" data-act="skip">Skip turn</button>`)}</section>`,
+    };
+    const card = g.pile[g.chosen];
+    const bigCard = `<div class="q-card hs-big k-${card.kind}"><span class="qc-label">${KIND[card.kind]}</span><p class="qc-text">${esc(card.text)}</p></div>`;
+    if (g.phase === "do") return {
+      key: `hs:${g.gid}:${g.turn}:do`,
+      sound: () => App.sound.honk(),
+      html: `${topbar(T, sub)}<section class="screen center">${seat}${bigCard}
+        ${hot ? `<p class="lead">Answer honestly / do it properly. The flock is watching.</p>
+          <div class="play-btns"><button class="btn btn-good btn-xl" data-act="did" data-arg='${arg({ chicken: false })}'>Done it ✅</button><button class="btn btn-bad btn-xl" data-act="did" data-arg='${arg({ chicken: true })}'>🐔 Chicken out</button></div>`
+          : `<p class="lead">Make sure ${nm(v)} does it justice. Heckle accordingly.</p>`}
+        ${hostBar(hot ? "" : `<button class="btn btn-small" data-act="did" data-arg='${arg({ chicken: false })}'>They did it</button><button class="btn btn-small" data-act="did" data-arg='${arg({ chicken: true })}'>🐔</button>`)}</section>`,
+    };
+    if (g.phase === "guess") return {
+      key: `hs:${g.gid}:${g.turn}:guess`,
+      html: `${topbar(T, sub)}<section class="screen center">${bigCard}
+        ${g.chicken ? `<p class="lead">🐔 BAWK BAWK. ${hot ? "You" : nm(v)} chickened out.</p>` : ""}
+        ${hot ? `<h2>Who wrote that?</h2><div class="pick-grid">${g.suspects.map((p) => `<button class="pick" data-act="guess" data-arg='${arg({ who: p })}'>${p === "gods" ? App.duck({ hat: "halo", mood: "wink", body: "#FFF3B0" }) : duckOf(p, { mood: "sly" })}<span>${who(p)}</span></button>`).join("")}</div>`
+          : `<p class="lead">${nm(v)} is working out who wrote it. Keep a straight face.</p>`}
+        ${hostBar()}</section>`,
+    };
+    return {
+      key: `hs:${g.gid}:${g.turn}:result`,
+      sound: () => (g.right ? App.sound.good() : App.sound.bad()),
+      html: `${topbar(T, sub)}<section class="screen center">${bigCard}
+        <div class="hero-duck small bob">${g.author === "gods" ? App.duck({ hat: "halo", mood: "wink", body: "#FFF3B0" }) : duckOf(g.author, { mood: g.right ? "shock" : "happy" })}</div>
+        <h1>${g.right ? "Busted!" : "Fooled!"}</h1>
+        <p class="lead">It was ${who(g.author)}. ${nm(v)} guessed ${who(g.guess)}.</p>
+        <p class="muted">${g.chicken ? "Chickening out gives the writer a point." : "Bravery point for doing it."} ${g.right ? "Right guess: points to the victim." : "Wrong guess: a point to the sneaky writer."}</p>
+        ${pts(g.scores)}
+        <button class="btn btn-primary btn-xl" data-act="next">${g.turn < g.of ? "Next victim 🔥" : "Final scores"}</button>${hostBar()}</section>`,
+    };
+  };
+
+  /* ----- Secret Quirks ----- */
+  R.quirks = (s, g) => {
+    const me = s.me, T = "Secret Quirks", sub = `Scene ${g.round} of ${g.rounds}`;
+    if (g.phase === "final") return finalScreen(T, "That's a wrap 🎬", g.scores, `<p class="lead">Give yourselves a round of applause. Or a round of drinks.</p>`);
+    const castRow = `<div class="cast">${g.cast.map((p) => `<span class="wdk">${duckOf(p, { hat: P(p).look.hat || "top" })}<em>${nm(p)}</em></span>`).join("")}</div>`;
+    const sceneCard = `<div class="q-card c-scene"><span class="qc-label">🎬 The scene</span><p class="qc-text">${esc(g.scene)}</p></div>`;
+    const quirkCard = g.myQuirk ? `<button class="role-wrap" id="hide" aria-label="Hide or show your quirk"><div class="role-card is-duck"><p class="eyebrow">🤫 Your secret quirk</p><p class="secret-word quirk">${esc(g.myQuirk)}</p><p class="muted">Play it big, but don't say it outright.</p></div><span class="role-cover">🙈 Hidden — tap to peek</span></button>` : "";
+    const hide = (el) => { const h = $("#hide", el); if (h) h.onclick = () => h.classList.toggle("covered"); };
+    if (g.phase === "brief") return {
+      key: `qk:${g.gid}:${g.round}:brief`,
+      sound: () => App.sound.quack(),
+      html: `${topbar(T, sub)}<section class="screen">${sceneCard}<p class="center"><b>On stage:</b></p>${castRow}
+        ${g.actor ? `${quirkCard}<p class="lead center">Ready? Hit Action and start the scene together, out loud.</p><button class="btn btn-primary btn-xl" data-act="action">Action! 🎬</button>`
+          : `<p class="lead center">Each actor has a secret quirk. Watch closely: you'll have to guess who's what.</p><p class="muted center">Waiting for the actors to shout Action…</p>`}
+        ${hostBar(g.actor ? "" : `<button class="btn btn-small" data-act="action">Start the scene</button>`)}</section>`,
+      setup: hide,
+    };
+    if (g.phase === "scene") return {
+      key: `qk:${g.gid}:${g.round}:scene`,
+      sound: () => App.sound.honk(),
+      html: `${topbar(T, sub)}<section class="screen">${timer(g.deadline, g.seconds)}${sceneCard}${castRow}
+        ${g.actor ? `${quirkCard}<button class="btn btn-xl" data-act="cut">Cut! ✂️</button>` : `<h2 class="center">🍿 Watch the scene!</h2><p class="center muted">What's each actor's secret? You'll guess when the timer runs out.</p>`}
+        ${hostBar(g.actor ? "" : `<button class="btn btn-small" data-act="cut">Cut!</button>`)}</section>`,
+      setup: hide,
+    };
+    if (g.phase === "guess") {
+      if (g.actor || g.myGuess) return {
+        key: `qk:${g.gid}:${g.round}:guess:wait`,
+        html: `${topbar(T, sub)}<section class="screen center">${timer(g.deadline, 45)}
+          <div class="hero-duck bob">${duckOf(me, { mood: "sly", brows: true })}</div><h1>${g.actor ? "Take a bow." : "Guesses in!"}</h1><p class="lead">The audience is deliberating:</p>
+          <div data-live="wait">${waitingFor(g.audience.filter((p) => P(p).on), g.done)}</div>${hostBar(`<button class="btn btn-small" data-act="force">Reveal now</button>`)}</section>`,
+      };
+      return {
+        key: `qk:${g.gid}:${g.round}:guess`,
+        sound: () => App.sound.quack(),
+        html: `${topbar(T, sub)}<section class="screen">${timer(g.deadline, 45)}
+          <h1 class="center">Whose quirk was what?</h1>
+          ${g.cast.map((a) => `<div class="card qk-guess"><div class="qk-who">${duckOf(a)}<b>${nm(a)}</b></div>
+            <div class="qk-opts" data-actor="${a}">${g.options[a].map((q, i) => `<button class="chip qk-opt" data-i="${i}">${esc(q)}</button>`).join("")}</div></div>`).join("")}
+          <button class="btn btn-primary btn-xl" id="send">Lock in my guesses</button>${hostBar()}</section>`,
+        setup(el) {
+          const picks = {};
+          $$(".qk-opts", el).forEach((box) => box.addEventListener("click", (e) => {
+            const b = e.target.closest(".qk-opt"); if (!b) return;
+            $$(".qk-opt", box).forEach((x) => x.classList.toggle("on", x === b));
+            picks[box.dataset.actor] = +b.dataset.i; App.sound.pop();
+          }));
+          const send = () => {
+            if (g.cast.some((a) => picks[a] === undefined)) { toast("Pick a quirk for every actor!"); return; }
+            O.act("guess", { picks });
+          };
+          $("#send", el).onclick = send;
+          onDeadline = () => { if (g.cast.every((a) => picks[a] !== undefined)) send(); };
+        },
+      };
+    }
+    return {
+      key: `qk:${g.gid}:${g.round}:result`,
+      sound: () => App.sound.win(),
+      html: `${topbar(T, sub)}<section class="screen">${sceneCard}
+        <div class="results">${g.results.map((r) => `<div class="card qk-res"><div class="qk-who">${duckOf(r.pid, { mood: r.right.length ? "happy" : "shock" })}<b>${nm(r.pid)}</b></div>
+          <p class="qk-quirk">${esc(r.quirk)}</p>
+          <p class="muted">${r.right.length ? `Spotted by ${r.right.map(nm).join(", ")}` : "Nobody got it. Method acting, or terrible acting?"}${g.myGuess && !g.actor ? ` · you said “${esc(g.myGuess[r.pid])}” ${g.myGuess[r.pid] === r.quirk ? "✅" : "❌"}` : ""}</p></div>`).join("")}</div>
+        ${pts(g.scores)}
+        <button class="btn btn-primary btn-xl" data-act="next">${g.round < g.rounds ? "Next scene 🎬" : "Final scores"}</button>${hostBar()}</section>`,
+    };
+  };
+
+  /* ----- Quacktionary ----- */
+  R.quacktionary = (s, g) => {
+    const me = s.me, T = "Quacktionary", sub = `Word ${g.round} of ${g.rounds}`;
+    if (g.phase === "final") return finalScreen(T, "Lexicographers of the year", g.scores);
+    const wordCard = `<div class="q-card c-word"><span class="qc-label">📖 Define…</span><p class="qc-word">${esc(g.word)}</p></div>`;
+    if (g.phase === "write") {
+      if (g.mine) return {
+        key: `qd:${g.gid}:${g.round}:write:done`,
+        html: `${topbar(T, sub)}<section class="screen center">${timer(g.deadline, 75)}${wordCard}
+          <p class="lead">Your fake: “${esc(g.mine)}”. Very convincing. Probably.</p>
+          <div data-live="wait">${waitingFor(g.roster.filter((p) => P(p).on), g.done)}</div>${hostBar(`<button class="btn btn-small" data-act="force">Vote now</button>`)}</section>`,
+      };
+      return {
+        key: `qd:${g.gid}:${g.round}:write`,
+        sound: () => App.sound.quack(),
+        html: `${topbar(T, sub)}<section class="screen">${timer(g.deadline, 75)}${wordCard}
+          <p class="lead center">Write a fake definition that sounds real enough to fool the flock.</p>
+          <textarea id="t" class="big-input" maxlength="120" rows="3" placeholder="(noun) A small …"></textarea>
+          <button class="btn btn-primary btn-xl" id="send">Submit to the dictionary</button>
+          <p class="hint center">Tip: sound boring and official. Dictionaries are never funny on purpose.</p>${hostBar()}</section>`,
+        setup(el) {
+          const t = $("#t", el); t.focus();
+          const send = () => { const v = t.value.trim(); if (!v) { t.focus(); return; } O.act("write", { text: v }); };
+          $("#send", el).onclick = send;
+          onDeadline = () => { if (t.value.trim()) send(); };
+        },
+      };
+    }
+    const res = g.phase === "result";
+    return {
+      key: `qd:${g.gid}:${g.round}:${g.phase}:${!!g.myVote}`,
+      sound: () => (res ? App.sound.win() : App.sound.quack()),
+      html: `${topbar(T, sub)}<section class="screen">${res ? "" : timer(g.deadline, 35)}${wordCard}
+        <p class="center">${res ? `<b>The real meaning:</b> ${esc(g.def)}` : g.myVote ? "Vote in. Waiting…" : "<b>Which is the real definition?</b>"}</p>
+        <div class="qb-answers">${g.options.map((o) => {
+          const real = res && o.id === "real";
+          return `<button class="qb-ans ${o.mine ? "mine" : ""} ${g.myVote === o.id ? "on" : ""} ${real ? "winner" : ""}" ${res || o.mine || g.myVote ? "disabled" : ""} data-act="vote" data-arg='${arg({ pick: o.id })}'>
+            <span class="qb-text">${esc(o.text)}</span>
+            ${res ? `<span class="qb-by">${real ? `<em>📖 THE REAL ONE</em>` : `${duckOf(o.by)}<em>${nm(o.by)}'s fake</em>`}<b>${o.voters.length ? o.voters.map(nm).join(", ") : "no takers"}</b></span>` : o.mine ? `<span class="qb-by"><em>(yours)</em></span>` : ""}</button>`;
+        }).join("")}</div>
+        ${res ? `${pts(g.scores)}<button class="btn btn-primary btn-xl" data-act="next">${g.round < g.rounds ? "Next word" : "Final scores"}</button>`
+          : `<div data-live="wait">${waitingFor(g.roster.filter((p) => P(p).on), g.voted)}</div>`}
+        ${hostBar(res ? "" : `<button class="btn btn-small" data-act="force">Reveal now</button>`)}</section>`,
+    };
+  };
+
+  /* ----- Egg Bomb ----- */
+  const egg = (cls = "") => `<svg class="egg ${cls}" viewBox="0 0 100 120" aria-hidden="true"><path d="M50 4 C78 4 96 50 96 74 C96 100 76 116 50 116 C24 116 4 100 4 74 C4 50 22 4 50 4Z" fill="#FFF6E5" stroke="#3b2618" stroke-width="5"/><path d="M50 6 Q56 -6 64 -2" stroke="#3b2618" stroke-width="4" fill="none"/><circle cx="36" cy="50" r="6" fill="#FFD23F" opacity=".6"/></svg>`;
+  R.eggbomb = (s, g) => {
+    const me = s.me, T = "Egg Bomb", sub = `Round ${g.round} of ${g.rounds}`, mine = g.holder === me;
+    const catCard = `<div class="q-card c-egg"><span class="qc-label">🗣️ Say one before you pass</span><p class="qc-text">${esc(g.cat)}</p></div>`;
+    const splats = () => {
+      const min = Math.min(...g.roster.map((p) => g.splats[p]));
+      return `<ol class="scoreboard">${g.roster.slice().sort((a, b) => g.splats[a] - g.splats[b]).map((p) => `<li class="${g.splats[p] === min ? "leader" : ""}">
+        <span class="sb-duck">${duckOf(p, { mood: g.splats[p] ? "dead" : "happy" })}</span><span class="sb-name">${nm(p)}${p === me ? " (you)" : ""}</span><span class="sb-score">${"🍳".repeat(g.splats[p]) || "0"}</span></li>`).join("")}</ol>`;
+    };
+    if (g.phase === "final") {
+      const min = Math.min(...g.roster.map((p) => g.splats[p])), max = Math.max(...g.roster.map((p) => g.splats[p]));
+      const best = g.roster.filter((p) => g.splats[p] === min), worst = g.roster.filter((p) => g.splats[p] === max && max > min);
+      return {
+        key: `eb:${g.gid}:final`,
+        sound: () => { App.sound.win(); App.confetti(); },
+        html: `${topbar(T, "Scrambled")}<section class="screen center">
+          <div class="trophy-ducks">${best.map((p) => `<span>${duckOf(p, { hat: "crown", mood: "happy" })}</span>`).join("")}</div>
+          <h1>${best.map(nm).join(" & ")} ${best.length > 1 ? "survive" : "survives"}!</h1>
+          ${worst.length ? `<p class="lead">🍳 Most scrambled: <b>${worst.map(nm).join(" & ")}</b> (${max} splats)</p>` : ""}
+          <p class="muted">Fewest splats get 2 points on the leaderboard.</p>${splats()}${endButtons()}</section>`,
+      };
+    }
+    if (g.phase === "ready") return {
+      key: `eb:${g.gid}:${g.round}:ready`,
+      sound: () => App.sound.quack(),
+      html: `${topbar(T, sub)}<section class="screen center">${catCard}
+        <div class="egg-stage">${egg("bob")}</div>
+        <p class="lead">${mine ? "<b>You</b> start with the egg." : `<b>${nm(g.holder)}</b> starts with the egg.`} The fuse is secret. Could be 15 seconds. Could be 50.</p>
+        ${mine ? `<button class="btn btn-primary btn-xl" data-act="light">Light the fuse 🔥</button>` : `<p class="muted">Waiting for ${nm(g.holder)} to light it…</p>`}
+        ${hostBar(mine ? "" : `<button class="btn btn-small" data-act="light">Light it for them</button>`)}</section>`,
+    };
+    if (g.phase === "live") return {
+      key: `eb:${g.gid}:${g.round}:live:${g.holder}:${g.passes}`,
+      sound: () => { if (mine) { App.sound.honk(); navigator.vibrate && navigator.vibrate(120); } else App.sound.pop(); },
+      html: `${topbar(T, sub)}<section class="screen center ${mine ? "egg-hot" : ""}">${catCard}
+        <div class="egg-stage">${egg("shake")}</div>
+        ${mine ? `<h1>🥚 YOU'VE GOT THE EGG!</h1><p class="lead">Shout an answer, then throw it at someone:</p>
+          <div class="pick-grid">${g.targets.map((p) => `<button class="pick" data-act="pass" data-arg='${arg({ to: p })}'>${duckOf(p, { mood: "shock" })}<span>${nm(p)}</span></button>`).join("")}</div>
+          ${g.from ? `<p class="muted">No passing straight back to ${nm(g.from)}.</p>` : ""}`
+          : `<div class="hero-duck small">${duckOf(g.holder, { mood: "shock", quack: true })}</div><h2>${nm(g.holder)} has the egg!</h2><p class="muted">${g.passes} ${g.passes === 1 ? "pass" : "passes"} so far. Brace yourself…</p>`}
+        </section>`,
+      setup() {
+        // tick faster as time goes on (the fuse itself is a secret, even from your phone)
+        let stop = false;
+        const loop = () => {
+          if (stop) return;
+          const t = (Date.now() + O.offset - g.litAt) / 1000;
+          App.sound.tick();
+          setTimeout(loop, Math.max(140, 800 - t * 16));
+        };
+        loop();
+        O.cleanup = () => { stop = true; };
+      },
+    };
+    // boom
+    const loser = g.holder;
+    return {
+      key: `eb:${g.gid}:${g.round}:boom`,
+      sound: () => { App.sound.bad(); App.sound.honk(); navigator.vibrate && navigator.vibrate([200, 80, 300]); },
+      html: `${topbar(T, sub)}<section class="screen center">
+        <div class="splat">💥🍳💥</div>
+        <div class="hero-duck small">${duckOf(loser, { mood: "dead" })}</div>
+        <h1>SPLAT! ${loser === me ? "You got egged." : `${nm(loser)} got egged.`}</h1>
+        ${g.from ? `<p class="lead">Thrown by ${nm(g.from)}. Hold that grudge.</p>` : ""}
+        <div class="q-card c-fowl small-card"><span class="qc-label">🎲 Forfeit for ${nm(loser)}</span><p class="qc-text">${esc(g.forfeit)}</p></div>
+        ${splats()}
+        <button class="btn btn-primary btn-xl" data-act="next">${g.round < g.rounds ? "Next egg 🥚" : "Final splats"}</button>${hostBar()}</section>`,
+    };
+  };
+
+  /* ----- Murder Most Fowl ----- */
+  const EV = { alibi: "🛁 Alibi", note: "📨 Anonymous note", forensic: "🔬 Forensics", flavour: "🕯️ The scene" };
+  R.murder = (s, g) => {
+    const me = s.me, T = "Murder Most Fowl", c = g.me || {};
+    const nb = (O.nb && O.nb.gid === g.gid) ? O.nb : (O.nb = { gid: g.gid, x: {} });
+    const charOf = (p) => esc((g.cast.find((x) => x.pid === p) || {}).character || "");
+    const crime = `<div class="q-card c-murder small-card"><span class="qc-label">💀 Murder most fowl</span><p class="qc-text"><b>${esc(g.victim)}</b> has been found ${esc(g.scene)}.</p></div>`;
+    const myCard = (open) => `<button class="role-wrap ${open ? "" : "covered"}" id="hide" aria-label="Hide or show your card"><div class="role-card is-duck mm-card">
+        <p class="eyebrow">You are</p><h2>${esc(c.character || "")}</h2>
+        <p><b>Motive:</b> ${esc(c.motive || "")}</p>
+        ${c.murderer ? `<p class="mm-secret">🔪 <b>YOU DID IT</b>, with <b>${esc(c.weapon)}</b>. Lie through your beak. Invent a clue like “It wasn't ${esc(g.weapons.find((w) => w !== c.weapon))}”.</p>`
+          : `<p class="mm-secret">🕵️ You're innocent. Your private clue: it was <b>NOT</b> ${(c.clues || []).map((w) => `<b>${esc(w)}</b>`).join(" or ") || "…you have no clue. Literally."}</p>`}
+      </div><span class="role-cover">🙈 Your secret card — tap to peek</span></button>`;
+    const hide = (el) => { const h = $("#hide", el); if (h) h.onclick = () => h.classList.toggle("covered"); };
+    const evidence = () => g.evidence.length ? `<div class="mm-evidence">${g.evidence.map((e, i) => `<div class="mm-ev ${i === g.evidence.length - 1 ? "new" : ""}"><span class="hs-kind">${EV[e.kind]}</span>
+        ${e.kind === "alibi" ? `<p><b>${nm(e.who)}</b> (${charOf(e.who)}) ${esc(e.text)}. Cleared! ✅</p>` : e.kind === "note" ? `<p>${esc(e.text)}. It says: <b>“It was ${nm(e.who)}.”</b> Was it written by the killer, or a suspicious duck?</p>` : `<p>${esc(e.text)}</p>`}</div>`).join("")}</div>` : "";
+    // a private notebook: tap suspects and weapons to cross them off (only on your phone)
+    const notebook = () => `<details class="card mm-nb" open><summary><b>📓 Your notebook</b> <span class="muted">tap to cross off</span></summary>
+      <div class="mm-nb-list">${g.cast.map((x) => `<button class="nb ${nb.x["p:" + x.pid] || g.cleared.includes(x.pid) ? "x" : ""}" data-nb="p:${x.pid}"><span class="nb-duck">${duckOf(x.pid)}</span><span><b>${nm(x.pid)}</b><br><small>${esc(x.character)}</small></span></button>`).join("")}</div>
+      <div class="mm-nb-weapons">${g.weapons.map((w) => `<button class="chip nb ${nb.x["w:" + w] ? "x" : ""}" data-nb="w:${esc(w)}">${esc(w)}</button>`).join("")}</div></details>`;
+    const wireNb = (el) => $$("[data-nb]", el).forEach((b) => (b.onclick = () => { const k = b.dataset.nb; nb.x[k] = !nb.x[k]; b.classList.toggle("x", !!nb.x[k]); App.sound.pop(); }));
+    if (g.phase === "brief") {
+      const ready = g.ready.includes(me);
+      return {
+        key: `mm:${g.gid}:brief:${ready}`,
+        sound: () => { App.sound.bad(); App.sound.honk(); },
+        html: `${topbar(T, "The crime")}<section class="screen">${crime}${myCard(true)}
+          <p class="hint center">Tap the card to hide it. Then tell the flock who you are (and your motive, if you're brave).</p>
+          ${ready ? `<p class="center lead">Waiting for the other suspects to read their cards…</p>` : `<button class="btn btn-primary btn-xl" data-act="ready">I've memorised my lies</button>`}
+          <div data-live="wait">${waitingFor(g.cast.map((x) => x.pid).filter((p) => P(p).on), g.ready)}</div>
+          ${hostBar(`<button class="btn btn-small" data-act="next">Start the investigation</button>`)}</section>`,
+        setup: hide,
+      };
+    }
+    if (g.phase === "round") return {
+      key: `mm:${g.gid}:r:${g.round}:${g.myNote || ""}`,
+      sound: () => App.sound.quack(0.7),
+      html: `${topbar(T, `Evidence ${g.round} of 3`)}<section class="screen">${g.deadline ? timer(g.deadline, g.seconds) : ""}
+        ${crime}${evidence()}
+        <p class="lead center">${g.round < 3 ? "Interrogate each other. Out loud. Accuse freely." : "Last chance to argue before the accusations!"}</p>
+        ${g.round === 1 ? `<div class="card"><p><b>📨 Slip an anonymous note:</b> who do you say did it? One note gets read out next round. The killer's writing one too…</p>
+          <div class="pick-grid small">${g.cast.filter((x) => x.pid !== me).map((x) => `<button class="pick ${g.myNote === x.pid ? "on" : ""}" data-act="note" data-arg='${arg({ who: x.pid })}'>${duckOf(x.pid, { mood: "sly" })}<span>${nm(x.pid)}</span></button>`).join("")}</div>
+          ${g.myNote ? `<p class="muted center">Your note blames ${nm(g.myNote)}. You can change it.</p>` : ""}</div>` : ""}
+        ${myCard(false)}${notebook()}
+        ${isHost() ? `<button class="btn btn-primary btn-xl" data-act="next">${g.round < 3 ? "Reveal the next evidence 🔍" : "Time for accusations ☝️"}</button>` : `<p class="muted center">${nm(s.host)} reveals the next evidence when you're done arguing.</p>`}
+        </section>`,
+      setup(el) { hide(el); wireNb(el); },
+    };
+    if (g.phase === "vote") {
+      const v = g.myVote, done = v.who && v.weapon;
+      return {
+        key: `mm:${g.gid}:vote:${v.who || ""}:${v.weapon || ""}`,
+        html: `${topbar(T, "J'accuse!")}<section class="screen">
+          <h1 class="center">Who did it?</h1>
+          <div class="pick-grid">${g.cast.filter((x) => x.pid !== me).map((x) => `<button class="pick ${v.who === x.pid ? "on" : ""}" data-act="vote" data-arg='${arg({ who: x.pid })}'>${duckOf(x.pid, { mood: "shock" })}<span>${nm(x.pid)}</span></button>`).join("")}</div>
+          <h2 class="center">With what?</h2>
+          <div class="mm-nb-weapons">${g.weapons.map((w) => `<button class="chip ${v.weapon === w ? "on" : ""}" data-act="vote" data-arg='${arg({ weapon: w })}'>${esc(w)}</button>`).join("")}</div>
+          <p class="center muted">${done ? "Accusation lodged. You can change it until everyone's in." : "Pick a suspect and a weapon."}</p>
+          <div data-live="wait">${waitingFor(g.cast.map((x) => x.pid).filter((p) => P(p).on), g.voted)}</div>
+          ${hostBar(`<button class="btn btn-small" data-act="next">Reveal the killer</button>`)}</section>`,
+      };
+    }
+    // reveal
+    const k = g.murderer, iAmKiller = k === me;
+    const votesFor = (p) => Object.keys(g.votes).filter((x) => g.votes[x].who === p);
+    return {
+      key: `mm:${g.gid}:reveal`,
+      sound: () => { App.sound.honk(); if (g.caught) { App.sound.win(); App.confetti(); } else App.sound.bad(); },
+      html: `${topbar(T, "The reveal")}<section class="screen center">
+        <p class="eyebrow">The murderer was…</p>
+        <div class="hero-duck bob">${duckOf(k, { mood: g.caught ? "shock" : "sly", hat: "horns" })}</div>
+        <h1>${nm(k)}</h1><p class="lead">${charOf(k)}, with <b>${esc(g.weapon)}</b>.<br><i>“${esc(g.motives[k])}”</i></p>
+        <div class="card"><h2>${g.caught ? (iAmKiller ? "You've been nicked. 🚓" : "Case closed! The flock wins 🚓") : g.accused ? `They framed ${nm(g.accused)}! 😱` : "A hung jury. The killer walks free. 🔪"}</h2>
+          <p class="muted">${g.caught ? "Innocents: +1 each, +1 for accusing correctly, +1 for the right weapon." : `${nm(k)} gets 3 points for getting away with it. Innocents still score for correct guesses.`}</p></div>
+        <div class="results">${g.cast.map((x) => `<div class="res-row ${x.pid === k ? "top" : ""}"><span class="res-duck">${duckOf(x.pid, { mood: x.pid === k ? "sly" : "normal" })}</span>
+          <span class="mm-res"><b>${nm(x.pid)}</b> · ${esc(x.character)}<br><small>${esc(g.motives[x.pid])}${x.pid !== k && g.clues[x.pid].length ? ` · knew it wasn't ${g.clues[x.pid].map(esc).join(", ")}` : ""}</small><br>
+          <small>Accused ${g.votes[x.pid] && g.votes[x.pid].who ? nm(g.votes[x.pid].who) : "nobody"}${g.votes[x.pid] && g.votes[x.pid].weapon ? ` with ${esc(g.votes[x.pid].weapon)}` : ""}</small></span>
+          <span class="res-n">${votesFor(x.pid).length} ☝️</span></div>`).join("")}</div>
+        ${App.scoreboard(scoreRows((p) => g.roster.includes(p.pid)))}${endButtons()}</section>`,
     };
   };
 
